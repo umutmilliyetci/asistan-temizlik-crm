@@ -21,6 +21,27 @@ import {
 const SUPABASE_URL = 'https://vrabimargfpbtndvpvlr.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_-dMC_XVmM0qtGBKyHsYZwA_FRitYPh2';
 
+const getHttpErrorMessage = async (response: Response) => {
+  const body = await response.text().catch(() => '');
+  let detail = body;
+
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed && typeof parsed === 'object') {
+      const error = parsed as { message?: unknown; details?: unknown; hint?: unknown; error?: unknown };
+      const message = [error.message, error.details, error.hint, error.error].find(
+        value => typeof value === 'string' && value.length > 0
+      );
+      if (typeof message === 'string') detail = message;
+    }
+  } catch {
+    // Keep the response body as the error detail when it is not JSON.
+  }
+
+  const status = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+  return detail ? `${status}: ${detail.slice(0, 400)}` : status;
+};
+
 export default function AsistanMasterCRM() {
   // --- GÜVENLİK VE GİRİŞ (AUTH) STATE'LERİ ---
   const ADMIN_PHONE = '5010862000';
@@ -46,6 +67,7 @@ export default function AsistanMasterCRM() {
   const [dateFilter, setDateFilter] = useState<'today' | 'monthly' | 'custom'>('monthly');
   const [isLoaded, setIsLoaded] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState('');
 
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [locationPhone, setLocationPhone] = useState('');
@@ -83,6 +105,7 @@ export default function AsistanMasterCRM() {
   const fetchFromSupabase = useCallback(async () => {
     try {
       setSyncStatus('syncing');
+      setSyncError('');
       const res = await fetch(`${SUPABASE_URL}/rest/v1/asistan_crm_store?id=eq.main_store&select=data`, {
         method: 'GET',
         headers: {
@@ -108,14 +131,21 @@ export default function AsistanMasterCRM() {
             setSavedPassword(cloud.savedPassword);
             localStorage.setItem('asistan_admin_pass_v1', cloud.savedPassword);
           }
+          setSyncError('');
           setSyncStatus('synced');
           return true;
         }
+      }
+      if (!res.ok) {
+        setSyncError(await getHttpErrorMessage(res));
+        setSyncStatus('error');
+        return false;
       }
       setSyncStatus('idle');
       return false;
     } catch (err) {
       console.error('Supabase veri çekme hatası:', err);
+      setSyncError(err instanceof Error ? err.message : String(err));
       setSyncStatus('error');
       return false;
     }
@@ -125,6 +155,7 @@ export default function AsistanMasterCRM() {
   const saveToSupabase = useCallback(async (payload: any) => {
     try {
       setSyncStatus('syncing');
+      setSyncError('');
       const res = await fetch(`${SUPABASE_URL}/rest/v1/asistan_crm_store`, {
         method: 'POST',
         headers: {
@@ -141,12 +172,15 @@ export default function AsistanMasterCRM() {
       });
 
       if (res.ok) {
+        setSyncError('');
         setSyncStatus('synced');
       } else {
+        setSyncError(await getHttpErrorMessage(res));
         setSyncStatus('error');
       }
     } catch (err) {
       console.error('Supabase kayıt hatası:', err);
+      setSyncError(err instanceof Error ? err.message : String(err));
       setSyncStatus('error');
     }
   }, []);
@@ -647,6 +681,11 @@ export default function AsistanMasterCRM() {
             {syncStatus === 'error' && (
               <span className="text-rose-400 font-bold flex items-center gap-1">
                 ⚠️ Bulut Bağlantı Uyarısı
+              </span>
+            )}
+            {syncStatus === 'error' && syncError && (
+              <span role="alert" className="max-w-2xl break-words text-rose-300 font-medium">
+                {syncError}
               </span>
             )}
             {syncStatus === 'idle' && (
