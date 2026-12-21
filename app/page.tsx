@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Header, { TabType } from './components/Header';
 import PriceListModule from './components/PriceListModule';
 import StaffAndCustomerModule from './components/StaffAndCustomerModule';
@@ -99,8 +99,8 @@ export default function AsistanMasterCRM() {
           const cloud = rows[0].data;
           if (cloud.priceCategories) setPriceCategories(cloud.priceCategories);
           if (cloud.staffList) setStaffList(cloud.staffList);
-          if (cloud.customerList) setCustomerList(cloud.customerList);
-          if (cloud.ordersList) setOrdersList(cloud.ordersList);
+          if (Array.isArray(cloud.customerList)) setCustomerList(cloud.customerList);
+          if (Array.isArray(cloud.ordersList)) setOrdersList(cloud.ordersList);
           if (cloud.expenses) setExpenses(cloud.expenses);
           if (cloud.transactions) setTransactions(cloud.transactions);
           if (cloud.calendarData) setCalendarData(cloud.calendarData);
@@ -173,8 +173,14 @@ export default function AsistanMasterCRM() {
 
         if (savedPrices) setPriceCategories(JSON.parse(savedPrices));
         if (savedStaff) setStaffList(JSON.parse(savedStaff));
-        if (savedCustomers) setCustomerList(JSON.parse(savedCustomers));
-        if (savedOrders) setOrdersList(JSON.parse(savedOrders));
+        if (savedCustomers) {
+          const parsedCustomers: unknown = JSON.parse(savedCustomers);
+          if (Array.isArray(parsedCustomers)) setCustomerList(parsedCustomers);
+        }
+        if (savedOrders) {
+          const parsedOrders: unknown = JSON.parse(savedOrders);
+          if (Array.isArray(parsedOrders)) setOrdersList(parsedOrders);
+        }
         if (savedExpenses) setExpenses(JSON.parse(savedExpenses));
         if (savedTransactions) setTransactions(JSON.parse(savedTransactions));
         if (savedCalendar) setCalendarData(JSON.parse(savedCalendar));
@@ -294,10 +300,13 @@ export default function AsistanMasterCRM() {
 
   const totalPricesCount = priceCategories.reduce((acc, cat) => acc + cat.items.length, 0);
 
-  const periodicCustomers = customerList.filter((c: any) => c.period && c.period !== 'Yok');
+  const safeCustomerList = Array.isArray(customerList) ? customerList : [];
+  const safeOrdersList = Array.isArray(ordersList) ? ordersList : [];
+
+  const periodicCustomers = safeCustomerList.filter((c: any) => c.period && c.period !== 'Yok');
 
   const netCompanyCash = useMemo(() => {
-    const deliveredOrders = ordersList.filter((o: any) => o.orderStatus === 'Teslim Edildi');
+    const deliveredOrders = safeOrdersList.filter((o: any) => o.orderStatus === 'Teslim Edildi');
     const deliveredTurnover = deliveredOrders.reduce((acc, o: any) => acc + Number(o.price || o.totalAmount || 0), 0);
     const deliveredPayouts = deliveredOrders.reduce((acc, o: any) => {
       const cost = o.staffPayment !== undefined ? Number(o.staffPayment) : Math.round(Number(o.price || o.totalAmount || 0) * 0.65);
@@ -309,13 +318,13 @@ export default function AsistanMasterCRM() {
     const totalExpenses = expenses.reduce((acc, exp) => acc + Number(exp.amount || 0), 0);
 
     return (deliveredTurnover + manualIncome) - (deliveredPayouts + manualExpenses + totalExpenses);
-  }, [ordersList, transactions, expenses]);
+  }, [safeOrdersList, transactions, expenses]);
 
   const dashboardCards = [
     {
       id: 'orders' as TabType,
       title: 'İş Emirleri & Siparişler',
-      badge: `${ordersList.length} Kayıt`,
+      badge: `${safeOrdersList.length} Kayıt`,
       description: 'Yeni sipariş oluşturun, net personel maliyetini girin ve aktif işlerinizi anlık takip edin.',
       icon: '📋',
       gradient: 'from-teal-500 to-cyan-600',
@@ -351,7 +360,7 @@ export default function AsistanMasterCRM() {
     {
       id: 'customers' as TabType,
       title: 'Müşteri Yönetimi (CRM)',
-      badge: `${customerList.length} Müşteri`,
+      badge: `${safeCustomerList.length} Müşteri`,
       description: 'Siparişlerden otomatik beslenen müşteri veritabanınızı, adres ve iletişim bilgilerini görüntüleyin.',
       icon: '🤝',
       gradient: 'from-purple-500 to-fuchsia-600',
@@ -677,8 +686,8 @@ export default function AsistanMasterCRM() {
       <Header 
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        ordersCount={ordersList.length}
-        customersCount={customerList.length}
+        ordersCount={safeOrdersList.length}
+        customersCount={safeCustomerList.length}
         staffCount={staffList.length}
         pricesCount={totalPricesCount}
         onNewOrderClick={() => setActiveTab('orders')}
@@ -761,7 +770,7 @@ export default function AsistanMasterCRM() {
         {/* YENİ GELİŞMİŞ 12 GİDER KATEGORİLİ KASA & FİNANS MODÜLÜ */}
         {activeTab === 'finance' && (
           <FinanceModule 
-            ordersList={ordersList}
+            ordersList={safeOrdersList}
             transactions={transactions}
             setTransactions={setTransactions}
           />
@@ -776,19 +785,19 @@ export default function AsistanMasterCRM() {
             mode={activeTab}
             staffList={staffList}
             setStaffList={setStaffList}
-            customerList={customerList}
+            customerList={safeCustomerList}
             setCustomerList={setCustomerList}
-            ordersList={ordersList}
+            ordersList={safeOrdersList}
           />
         )}
 
         {activeTab === 'orders' && (
           <OrdersModule 
-            ordersList={ordersList}
+            ordersList={safeOrdersList}
             setOrdersList={setOrdersList}
             staffList={staffList}
             priceCategories={priceCategories}
-            customerList={customerList}
+            customerList={safeCustomerList}
             setCustomerList={setCustomerList}
           />
         )}
@@ -800,10 +809,10 @@ export default function AsistanMasterCRM() {
         {(activeTab === 'reports' || activeTab === 'calendar') && (
           <ReportsAndCalendarModule 
             mode={activeTab} 
-            ordersList={ordersList}
+            ordersList={safeOrdersList}
             setOrdersList={setOrdersList}
             staffList={staffList}
-            customerList={customerList}
+            customerList={safeCustomerList}
             setCustomerList={setCustomerList}
             expenses={expenses}
             transactions={transactions}
@@ -905,13 +914,13 @@ export default function AsistanMasterCRM() {
                 <label className="text-xs font-bold text-slate-700">Veya Kayıtlı Müşterilerden Seç</label>
                 <select 
                   onChange={(e) => {
-                    const found = customerList.find((c: any) => c.name === e.target.value);
+                    const found = safeCustomerList.find((c: any) => c.name === e.target.value);
                     if (found && found.phone) setLocationPhone(found.phone);
                   }}
                   className="w-full p-3 rounded-xl border border-slate-200 text-xs font-medium outline-none bg-white mt-1 cursor-pointer"
                 >
                   <option value="">Rehberden müşteri seç...</option>
-                  {customerList.map((c: any) => (
+                  {safeCustomerList.map((c: any) => (
                     <option key={c.id || c.name} value={c.name}>{c.name} ({c.phone || 'Tel yok'})</option>
                   ))}
                 </select>
