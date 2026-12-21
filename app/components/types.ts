@@ -16,7 +16,7 @@ export interface PriceCategory {
 }
 
 export interface StaffMember {
-  id: number;
+  id: string | number;
   name: string;
   phone: string;
   count: number;
@@ -24,6 +24,7 @@ export interface StaffMember {
   username: string;
   password?: string;
   role: string;
+  dailyWage?: number;
 }
 
 export interface Customer {
@@ -55,15 +56,22 @@ export interface HakEdis {
 }
 
 export interface Order {
-  id: number;
-  customerName: string;
-  phone: string;
-  district: string;
-  serviceName: string;
+  id: string | number;
+  customerName?: string;
+  phone?: string;
+  address?: string;
+  district?: string;
+  jobType?: string;
+  serviceName?: string;
+  quantity?: number | string;
   date: string;
-  staffName: string;
+  staffId?: string | number;
+  staffName?: string;
+  staffPayment?: number;
   price: number;
-  status: 'Beklemede' | 'Sahada' | 'Tamamlandı';
+  status?: 'Beklemede' | 'Sahada' | 'Tamamlandı' | 'Bekliyor' | 'İşlemde' | 'Teslim Edildi' | 'İptal' | string;
+  orderStatus?: 'Beklemede' | 'Sahada' | 'Tamamlandı' | 'Bekliyor' | 'İşlemde' | 'Teslim Edildi' | 'İptal' | string;
+  notes?: string;
 }
 
 export const initialPriceCategories: PriceCategory[] = [

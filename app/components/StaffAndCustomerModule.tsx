@@ -64,7 +64,7 @@ export default function StaffAndCustomerModule({
   const [staffRole, setStaffRole] = useState('Saha Personeli (Ev Temizliği)');
   const [staffPhone, setStaffPhone] = useState('');
   const [staffDailyWage, setStaffDailyWage] = useState('');
-  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [editingStaffId, setEditingStaffId] = useState<string | number | null>(null);
 
   // --- MÜŞTERİ STATE'LERİ ---
   const [custNo, setCustNo] = useState('');
@@ -158,8 +158,10 @@ export default function StaffAndCustomerModule({
         name: staffName.trim(),
         role: staffRole,
         phone: staffPhone.trim(),
-        dailyWage: Number(staffDailyWage) || 0,
-        status: 'Aktif'
+        count: 0,
+        branch: '',
+        username: '',
+        dailyWage: Number(staffDailyWage) || 0
       };
       setStaffList(prev => [newStaff, ...prev]);
     }
@@ -178,7 +180,7 @@ export default function StaffAndCustomerModule({
     setStaffDailyWage(staff.dailyWage ? String(staff.dailyWage) : '');
   };
 
-  const handleDeleteStaff = (id: string) => {
+  const handleDeleteStaff = (id: string | number) => {
     if (confirm('Bu personeli silmek istediğinize emin misiniz?')) {
       setStaffList(prev => prev.filter(s => s.id !== id));
     }

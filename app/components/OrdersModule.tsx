@@ -307,7 +307,7 @@ export default function OrdersModule({
         (c.phone && order.phone && normalizePhone(c.phone) === normalizePhone(order.phone))
     );
     if (cust) {
-      setSelectedCustId(cust.id);
+      setSelectedCustId(String(cust.id ?? ''));
       setCustomerDropdownSearch(cust.name);
     } else {
       setSelectedCustId('');
