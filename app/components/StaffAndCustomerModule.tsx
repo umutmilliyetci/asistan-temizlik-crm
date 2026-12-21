@@ -12,6 +12,45 @@ interface Props {
   ordersList?: Order[];
 }
 
+type WaTemplateKey = 'appointment' | 'on_the_way' | 'delivered' | 'custom';
+
+const normalizePhone = (phone?: string) => {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.startsWith('90') && digits.length === 12) return digits.slice(2);
+  if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
+  return digits;
+};
+
+const toWaPhone = (phone?: string) => {
+  const norm = normalizePhone(phone);
+  return norm ? `90${norm}` : '';
+};
+
+const buildCustomerWaMessage = (
+  template: WaTemplateKey,
+  cust: any,
+  custOrders: any[]
+) => {
+  const name = cust?.name || 'Değerli Müşterimiz';
+  const latestOrder = custOrders[0];
+  const orderInfo = latestOrder
+    ? ` (${latestOrder.orderNo || 'Sipariş'} - ${latestOrder.jobType}, ${latestOrder.date})`
+    : '';
+  const footer =
+    '\n\nAsistan Temizlik\nTel: 0542 719 64 69 / 0501 086 20 00\nwww.asistantemizlik.com';
+
+  switch (template) {
+    case 'appointment':
+      return `Merhaba ${name}, Asistan Temizlik randevu/hizmet kaydınız${orderInfo} için bilgilendirme yapmak isteriz. Uygunluk veya detay için bu mesaj üzerinden dönüş sağlayabilirsiniz.${footer}`;
+    case 'on_the_way':
+      return `Merhaba ${name}, Asistan Temizlik ekibimiz${orderInfo} adresinize doğru yola çıkmıştır. Kısa süre içinde yanınızda olacağız.${footer}`;
+    case 'delivered':
+      return `Merhaba ${name}, Asistan Temizlik hizmetiniz${orderInfo} tamamlanmıştır. Memnuniyetiniz bizim için çok önemli; geri bildirim veya yeni talepleriniz için her zaman ulaşabilirsiniz.${footer}`;
+    default:
+      return `Merhaba ${name}, Asistan Temizlik olarak size nasıl yardımcı olabiliriz?${footer}`;
+  }
+};
+
 export default function StaffAndCustomerModule({
   mode,
   staffList,
@@ -37,14 +76,16 @@ export default function StaffAndCustomerModule({
   const [custContactMethod, setCustContactMethod] = useState('Telefon');
   const [custNotes, setCustNotes] = useState('');
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState('');
 
   // --- ARAMA STATE'İ ---
   const [customerSearch, setCustomerSearch] = useState('');
 
-  // ==========================================
-  // AKILLI NUMARATÖR (ETK-) KONTROLÜ
-  // ==========================================
-  // Sistemde var olan en büyük ETK numarasını bulur ve yeni form açıldığında sıradakini kutuya otomatik yazar
+  // --- WHATSAPP BİLGİLENDİRME MODALI ---
+  const [waTargetCustomer, setWaTargetCustomer] = useState<any | null>(null);
+  const [waTemplate, setWaTemplate] = useState<WaTemplateKey>('appointment');
+  const [waMessage, setWaMessage] = useState('');
+
   useEffect(() => {
     if (!editingCustomerId) {
       const existingNumbers = customerList.map((c: any) => {
@@ -56,6 +97,40 @@ export default function StaffAndCustomerModule({
     }
   }, [customerList, editingCustomerId]);
 
+  const getCustomerOrders = (cust: any) =>
+    ordersList.filter(
+      o =>
+        (o.customerName &&
+          cust.name &&
+          o.customerName.toLocaleLowerCase('tr-TR') === cust.name.toLocaleLowerCase('tr-TR')) ||
+        (o.phone && cust.phone && normalizePhone(o.phone) === normalizePhone(cust.phone))
+    );
+
+  const openCustomerWaModal = (cust: any) => {
+    const custOrders = getCustomerOrders(cust);
+    setWaTargetCustomer(cust);
+    setWaTemplate('appointment');
+    setWaMessage(buildCustomerWaMessage('appointment', cust, custOrders));
+  };
+
+  const handleWaTemplateChange = (tpl: WaTemplateKey) => {
+    setWaTemplate(tpl);
+    if (waTargetCustomer) {
+      setWaMessage(buildCustomerWaMessage(tpl, waTargetCustomer, getCustomerOrders(waTargetCustomer)));
+    }
+  };
+
+  const handleSendCustomerWa = () => {
+    if (!waTargetCustomer) return;
+    const phone = toWaPhone(waTargetCustomer.phone);
+    if (!phone) {
+      alert('Bu müşteriye ait geçerli bir telefon numarası bulunamadı.');
+      return;
+    }
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(waMessage)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setWaTargetCustomer(null);
+  };
 
   // --- PERSONEL EKLE / GÜNCELLE ---
   const handleAddOrUpdateStaff = (e: React.FormEvent) => {
@@ -109,10 +184,31 @@ export default function StaffAndCustomerModule({
     }
   };
 
-  // --- MÜŞTERİ KAYDET / GÜNCELLE (MANUEL DÜZENLENEBİLİR ETK-) ---
+  // --- MÜŞTERİ KAYDET / GÜNCELLE (TELEFON UNIQUE KONTROLLÜ) ---
   const handleAddOrUpdateCustomer = (e: React.FormEvent) => {
     e.preventDefault();
+    setPhoneError('');
+
     if (!custName.trim() || !custNo.trim()) return;
+
+    const normalizedInputPhone = normalizePhone(custPhone);
+    if (normalizedInputPhone.length < 10) {
+      setPhoneError('Lütfen en az 10 haneli geçerli bir telefon numarası girin.');
+      return;
+    }
+
+    const duplicateCustomer = customerList.find((c: any) => {
+      if (editingCustomerId && c.id === editingCustomerId) return false;
+      return normalizePhone(c.phone) === normalizedInputPhone;
+    });
+
+    if (duplicateCustomer) {
+      const dup = duplicateCustomer as any;
+      setPhoneError(
+        `Bu telefon numarası zaten kayıtlı: ${dup.name} (${dup.customerNo || 'ETK-000'}). Mükerrer kayıt engellendi.`
+      );
+      return;
+    }
 
     if (editingCustomerId) {
       setCustomerList(prev =>
@@ -120,7 +216,7 @@ export default function StaffAndCustomerModule({
           c.id === editingCustomerId
             ? {
                 ...c,
-                customerNo: custNo.trim(), // Formdaki mevcut veya elle düzeltilmiş noyu alır
+                customerNo: custNo.trim(),
                 name: custName.trim(),
                 phone: custPhone.trim(),
                 address: custAddress.trim(),
@@ -136,7 +232,7 @@ export default function StaffAndCustomerModule({
     } else {
       const newCustomer: any = {
         id: Date.now().toString(),
-        customerNo: custNo.trim(), // Formdaki mevcut veya elle düzeltilmiş noyu alır
+        customerNo: custNo.trim(),
         name: custName.trim(),
         phone: custPhone.trim(),
         address: custAddress.trim(),
@@ -149,7 +245,6 @@ export default function StaffAndCustomerModule({
       setCustomerList(prev => [newCustomer, ...prev]);
     }
 
-    // Formu temizle
     setCustName('');
     setCustPhone('');
     setCustAddress('');
@@ -157,14 +252,12 @@ export default function StaffAndCustomerModule({
     setCustPeriod('Yok');
     setCustContactMethod('Telefon');
     setCustNotes('');
+    setPhoneError('');
   };
 
   const handleEditCustomerClick = (cust: any) => {
     setEditingCustomerId(cust.id);
-    
-    // Düzenlemeye tıklandığında mevcut Müşteri Nosunu kutuya doldur
-    setCustNo(cust.customerNo || ''); 
-    
+    setCustNo(cust.customerNo || '');
     setCustName(cust.name || '');
     setCustPhone(cust.phone || '');
     setCustAddress(cust.address || '');
@@ -172,6 +265,7 @@ export default function StaffAndCustomerModule({
     setCustPeriod(cust.period || 'Yok');
     setCustContactMethod(cust.contactMethod || 'Telefon');
     setCustNotes(cust.notes || '');
+    setPhoneError('');
   };
 
   const handleCancelCustomerEdit = () => {
@@ -183,6 +277,7 @@ export default function StaffAndCustomerModule({
     setCustPeriod('Yok');
     setCustContactMethod('Telefon');
     setCustNotes('');
+    setPhoneError('');
   };
 
   const handleDeleteCustomer = (id: string) => {
@@ -191,14 +286,16 @@ export default function StaffAndCustomerModule({
     }
   };
 
-  // --- MÜŞTERİ ARAMA FİLTRESİ ---
   const filteredCustomers = customerList.filter((c: any) => {
     if (!customerSearch.trim()) return true;
     const q = customerSearch.toLocaleLowerCase('tr-TR');
+    const qDigits = normalizePhone(customerSearch);
     return (
       (c.customerNo && c.customerNo.toLocaleLowerCase('tr-TR').includes(q)) ||
       (c.name && c.name.toLocaleLowerCase('tr-TR').includes(q)) ||
-      (c.phone && c.phone.toLocaleLowerCase('tr-TR').includes(q)) ||
+      (c.phone &&
+        (c.phone.toLocaleLowerCase('tr-TR').includes(q) ||
+          (qDigits && normalizePhone(c.phone).includes(qDigits)))) ||
       (c.address && c.address.toLocaleLowerCase('tr-TR').includes(q)) ||
       (c.serviceArea && c.serviceArea.toLocaleLowerCase('tr-TR').includes(q)) ||
       (c.contactMethod && c.contactMethod.toLocaleLowerCase('tr-TR').includes(q)) ||
@@ -206,14 +303,9 @@ export default function StaffAndCustomerModule({
     );
   });
 
-  // ==========================================
-  // 1. PERSONEL YÖNETİMİ EKRANI
-  // ==========================================
   if (mode === 'staff') {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* SOL: PERSONEL FORM */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm h-fit space-y-4">
           <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
             <span className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-bold">
@@ -303,7 +395,6 @@ export default function StaffAndCustomerModule({
           </form>
         </div>
 
-        {/* SAĞ: PERSONEL LİSTESİ */}
         <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex justify-between items-center border-b border-slate-100 pb-4">
             <div>
@@ -331,11 +422,7 @@ export default function StaffAndCustomerModule({
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 font-bold">{staff.role}</p>
-                    
-                    {staff.phone && (
-                      <p className="text-xs text-slate-500 font-medium pt-1">📱 {staff.phone}</p>
-                    )}
-                    
+                    {staff.phone && <p className="text-xs text-slate-500 font-medium pt-1">📱 {staff.phone}</p>}
                     {Boolean(staff.dailyWage) && (
                       <p className="text-xs text-teal-700 font-extrabold pt-1">
                         💰 Günlük Hakediş: {Number(staff.dailyWage).toLocaleString('tr-TR')} ₺
@@ -368,15 +455,10 @@ export default function StaffAndCustomerModule({
     );
   }
 
-  // ==========================================
-  // 2. MÜŞTERİ YÖNETİMİ (CRM) EKRANI
-  // ==========================================
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      
       {/* SOL TARAF: MÜŞTERİ KAYIT / DÜZENLEME FORMU */}
       <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm h-fit space-y-4">
-        
         <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
           <span className="w-10 h-10 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center text-lg font-bold shadow-inner">
             🤝
@@ -386,17 +468,15 @@ export default function StaffAndCustomerModule({
               {editingCustomerId ? 'Müşteri Kartını Güncelle' : 'Yeni Müşteri Kartı Aç'}
             </h2>
             <p className="text-[11px] font-bold text-slate-500 mt-0.5">
-              Müşteri numarası (ETK) manuel değiştirilebilir.
+              Telefon numarası benzersiz (unique) kontrol edilir.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleAddOrUpdateCustomer} className="space-y-4">
-          
-          {/* İŞTE YENİ EKLENEN MANUEL ETK NUMARASI KUTUSU */}
           <div className="p-3.5 bg-slate-900 rounded-xl border border-slate-800 shadow-inner">
             <label className="text-[11px] font-black text-slate-300 flex items-center gap-1.5 mb-1.5 uppercase tracking-wider">
-              <span>🆔</span> Müşteri Numarası 
+              <span>🆔</span> Müşteri Numarası
             </label>
             <input
               type="text"
@@ -420,15 +500,27 @@ export default function StaffAndCustomerModule({
           </div>
 
           <div>
-            <label className="text-xs font-extrabold text-slate-700">Telefon Numarası *</label>
+            <label className="text-xs font-extrabold text-slate-700">Telefon Numarası (Benzersiz) *</label>
             <input
               type="text"
               placeholder="05XX XXX XX XX"
               value={custPhone}
-              onChange={e => setCustPhone(e.target.value)}
-              className="w-full p-3 rounded-xl border border-slate-200 text-xs font-bold mt-1.5 outline-none focus:border-purple-600 focus:ring-2 focus:ring-purple-500/20 transition-all"
+              onChange={e => {
+                setCustPhone(e.target.value);
+                if (phoneError) setPhoneError('');
+              }}
+              className={`w-full p-3 rounded-xl border text-xs font-bold mt-1.5 outline-none transition-all ${
+                phoneError
+                  ? 'border-rose-500 bg-rose-50/40 focus:border-rose-600'
+                  : 'border-slate-200 focus:border-purple-600 focus:ring-2 focus:ring-purple-500/20'
+              }`}
               required
             />
+            {phoneError && (
+              <p className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 mt-1.5">
+                ⚠️ {phoneError}
+              </p>
+            )}
           </div>
 
           <div>
@@ -442,7 +534,6 @@ export default function StaffAndCustomerModule({
             />
           </div>
 
-          {/* GÖRÜŞÜLEN BÖLÜM (HİZMET ALANI) */}
           <div className="p-3 bg-teal-50/30 rounded-xl border border-teal-100">
             <label className="text-xs font-extrabold text-teal-800 flex items-center gap-1.5 mb-1.5">
               <span>🧼</span> Görüşülen Bölüm (Hizmet Alanı)
@@ -460,7 +551,6 @@ export default function StaffAndCustomerModule({
             </select>
           </div>
 
-          {/* PERİYODİK TEKRAR SIKLIĞI */}
           <div className="p-3 bg-purple-50/30 rounded-xl border border-purple-100">
             <label className="text-xs font-extrabold text-purple-800 flex items-center gap-1.5 mb-1.5">
               <span>🔁</span> Periyodik Tekrar Sıklığı
@@ -477,7 +567,6 @@ export default function StaffAndCustomerModule({
             </select>
           </div>
 
-          {/* İLETİŞİM ŞEKLİ */}
           <div className="p-3 bg-blue-50/30 rounded-xl border border-blue-100">
             <label className="text-xs font-extrabold text-blue-800 flex items-center gap-1.5 mb-1.5">
               <span>📲</span> İletişim Şekli (Kanal)
@@ -528,7 +617,6 @@ export default function StaffAndCustomerModule({
 
       {/* SAĞ TARAF: ARAMA ÇUBUĞU VE MÜŞTERİ LİSTESİ */}
       <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-        
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-100 pb-4 gap-3">
           <div>
             <h3 className="text-base font-black text-slate-900">Kayıtlı Müşteri Veritabanı (CRM)</h3>
@@ -539,12 +627,11 @@ export default function StaffAndCustomerModule({
           </div>
         </div>
 
-        {/* CANLI ARAMA ÇUBUĞU */}
         <div className="relative">
           <span className="absolute left-4 top-3.5 text-slate-400 text-sm">🔍</span>
           <input
             type="text"
-            placeholder="No (ETK-001), müşteri adı, telefon, adres, hizmet (Ütü, Halı vb.) veya kanal (Doğuşpark, Instagram) ara..."
+            placeholder="No (ETK-001), müşteri adı, telefon, adres, hizmet veya kanal ara..."
             value={customerSearch}
             onChange={e => setCustomerSearch(e.target.value)}
             className="w-full pl-11 pr-10 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 focus:bg-white text-xs font-bold text-slate-800 outline-none focus:border-purple-600 focus:ring-2 focus:ring-purple-500/20 transition-all shadow-inner"
@@ -561,7 +648,6 @@ export default function StaffAndCustomerModule({
           )}
         </div>
 
-        {/* MÜŞTERİ KARTLARI LİSTESİ */}
         {filteredCustomers.length === 0 ? (
           <div className="text-center py-16 text-slate-500 text-sm font-medium bg-slate-50/50 rounded-3xl border border-dashed border-slate-200">
             {customerSearch.trim()
@@ -571,15 +657,7 @@ export default function StaffAndCustomerModule({
         ) : (
           <div className="space-y-4 max-h-[650px] overflow-y-auto pr-2 custom-scrollbar">
             {filteredCustomers.map((cust: any) => {
-              
-              // Müşterinin kaç siparişi var hesapla
-              const custOrders = ordersList.filter(
-                o =>
-                  (o.customerName &&
-                    cust.name &&
-                    o.customerName.toLocaleLowerCase('tr-TR') === cust.name.toLocaleLowerCase('tr-TR')) ||
-                  (o.phone && cust.phone && o.phone === cust.phone)
-              );
+              const custOrders = getCustomerOrders(cust);
 
               return (
                 <div
@@ -587,31 +665,24 @@ export default function StaffAndCustomerModule({
                   className="p-5 rounded-2xl border border-slate-200 hover:border-purple-400 bg-white hover:shadow-lg transition-all duration-300 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
                 >
                   <div className="space-y-2 flex-1 w-full">
-                    
-                    {/* Üst Bilgi Satırı: ETK No, İsim ve Hizmet Rozetleri */}
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-slate-900 text-emerald-400 shadow-sm tracking-wide border border-slate-700">
                         {cust.customerNo || 'ETK-000'}
                       </span>
-                      
                       <span className="font-black text-sm text-slate-900">{cust.name}</span>
-
                       <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-200">
                         🧼 {cust.serviceArea || 'Ev Temizliği'}
                       </span>
-
                       {cust.period && cust.period !== 'Yok' && (
                         <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 shadow-sm">
                           🔁 {cust.period}
                         </span>
                       )}
-
                       {cust.contactMethod && (
                         <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
                           📲 {cust.contactMethod}
                         </span>
                       )}
-
                       {custOrders.length > 0 && (
                         <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
                           📋 {custOrders.length} Sipariş
@@ -619,14 +690,12 @@ export default function StaffAndCustomerModule({
                       )}
                     </div>
 
-                    {/* Alt Bilgi Satırı: Telefon, Adres ve Not */}
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 font-medium pt-1">
                       {cust.phone && (
                         <span className="font-bold text-slate-800 flex items-center gap-1">
                           📱 {cust.phone}
                         </span>
                       )}
-                      
                       {cust.address && (
                         <span className="flex items-center gap-1 line-clamp-1">
                           📍 {cust.address}
@@ -641,18 +710,16 @@ export default function StaffAndCustomerModule({
                     )}
                   </div>
 
-                  {/* Aksiyon Butonları */}
                   <div className="flex items-center gap-2 self-end sm:self-center border-t sm:border-t-0 sm:border-l border-slate-100 pt-3 sm:pt-0 sm:pl-3 w-full sm:w-auto justify-end">
                     {cust.phone && (
-                      <a
-                        href={`https://wa.me/90${cust.phone.replace(/\D/g, '').replace(/^0/, '')}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md flex items-center gap-1.5 transition-colors"
-                        title="WhatsApp Mesajı Gönder"
+                      <button
+                        type="button"
+                        onClick={() => openCustomerWaModal(cust)}
+                        className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="WhatsApp Bilgilendirme Gönder"
                       >
                         💬 WhatsApp
-                      </a>
+                      </button>
                     )}
                     <button
                       onClick={() => handleEditCustomerClick(cust)}
@@ -676,6 +743,81 @@ export default function StaffAndCustomerModule({
         )}
       </div>
 
+      {/* MÜŞTERİ WHATSAPP BİLGİLENDİRME MODALI */}
+      {waTargetCustomer && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex justify-center items-center z-[70] p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex justify-between items-center shrink-0">
+              <div>
+                <h3 className="text-base font-black text-slate-900">💬 WhatsApp Müşteri Bilgilendirme</h3>
+                <p className="text-xs text-slate-500">
+                  {waTargetCustomer.name} • {waTargetCustomer.phone}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaTargetCustomer(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto overscroll-contain flex-1">
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ['appointment', 'Randevu Onayı'],
+                    ['on_the_way', 'Yola Çıktık'],
+                    ['delivered', 'Teslim & Teşekkür'],
+                    ['custom', 'Özel Mesaj']
+                  ] as [WaTemplateKey, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => handleWaTemplateChange(key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer transition-all ${
+                      waTemplate === key
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700">Mesaj Metni</label>
+                <textarea
+                  rows={7}
+                  value={waMessage}
+                  onChange={e => setWaMessage(e.target.value)}
+                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs font-medium mt-1.5 outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div className="p-5 border-t border-slate-100 flex gap-2 shrink-0 bg-white">
+              <button
+                type="button"
+                onClick={() => setWaTargetCustomer(null)}
+                className="w-1/3 py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold cursor-pointer"
+              >
+                Kapat
+              </button>
+              <button
+                type="button"
+                onClick={handleSendCustomerWa}
+                className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"
+              >
+                WhatsApp&apos;ta Aç →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
